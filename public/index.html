@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Pre-Breakout Hunter | Find Stocks Before They Explode</title>
+  <script src="https://s3.tradingview.com/tv.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; font-family: system-ui; }
+    body { background: #0a0f1a; padding: 1rem; }
+    .container { max-width: 1600px; margin: 0 auto; }
+    .header { background: linear-gradient(135deg, #0f172a, #0b1120); border-radius: 1rem; padding: 1.5rem; margin-bottom: 1rem; border: 1px solid #2d3748; }
+    h1 { color: #eab308; font-size: 1.5rem; }
+    .pre-badge { background: #ef444420; border: 1px solid #ef4444; color: #ef4444; padding: 0.3rem 0.8rem; border-radius: 2rem; font-size: 0.7rem; display: inline-block; margin-top: 0.5rem; }
+    .filters { background: #0f172a; padding: 1rem; border-radius: 1rem; margin-bottom: 1rem; display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end; }
+    .filter-group { display: flex; flex-direction: column; gap: 0.25rem; }
+    .filter-group label { color: #7e8ba3; font-size: 0.7rem; text-transform: uppercase; }
+    .filter-group input, .filter-group select { background: #1e293b; border: 1px solid #334155; padding: 0.5rem; border-radius: 0.5rem; color: white; width: 120px; }
+    button { background: #eab308; border: none; padding: 0.5rem 1.2rem; border-radius: 0.5rem; cursor: pointer; font-weight: bold; color: #0a0f1a; }
+    .stats { background: #1e293b; padding: 0.7rem 1rem; border-radius: 0.7rem; margin-bottom: 1rem; color: #cbd5e6; display: flex; justify-content: space-between; flex-wrap: wrap; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 1rem; }
+    .card { background: #111827; border-radius: 1rem; border: 1px solid #2d3748; overflow: hidden; transition: transform 0.2s; cursor: pointer; }
+    .card:hover { transform: translateY(-3px); border-color: #eab308; }
+    .card.excellent { border-left: 4px solid #ef4444; border-right: 4px solid #ef4444; }
+    .card.ready { border-left: 4px solid #eab308; }
+    .card-header { padding: 0.75rem 1rem; background: #0b1120; display: flex; justify-content: space-between; align-items: center; }
+    .ticker { font-size: 1.2rem; font-weight: bold; color: white; }
+    .price { color: #facc15; font-weight: bold; }
+    .positive { color: #22c55e; }
+    .negative { color: #ef4444; }
+    .score { font-size: 1.5rem; font-weight: bold; }
+    .score.excellent { color: #ef4444; }
+    .score.ready { color: #eab308; }
+    .card-details { padding: 0.5rem 1rem; background: #0f172a; display: flex; justify-content: space-between; font-size: 0.7rem; color: #8ca3c0; flex-wrap: wrap; gap: 0.5rem; }
+    .badge { padding: 0.2rem 0.5rem; border-radius: 1rem; font-size: 0.65rem; background: #1e293b; }
+    .badge-lowfloat { background: #eab30820; color: #eab308; border: 1px solid #eab308; }
+    .chart-container { height: 180px; width: 100%; }
+    .loading { text-align: center; padding: 3rem; color: #6c86a3; grid-column: 1 / -1; }
+    .refresh-indicator { position: fixed; bottom: 20px; right: 20px; background: #eab308; color: #0a0f1a; padding: 0.5rem 1rem; border-radius: 2rem; font-size: 0.7rem; font-weight: bold; display: none; z-index: 1000; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } .filters { flex-direction: column; } .filter-group input { width: 100%; } }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>🎯 Pre-Breakout Hunter • Catch Them Before They Move</h1>
+    <p>Dynamic scanning • No watchlist • 1-hour compression detection</p>
+    <div class="pre-badge">⚡ FINDING STOCKS BEFORE THEY EXPLODE</div>
+  </div>
+  
+  <div class="filters">
+    <div class="filter-group"><label>💰 Min Price</label><input type="number" id="minPrice" value="1" step="0.5"></div>
+    <div class="filter-group"><label>💰 Max Price</label><input type="number" id="maxPrice" value="30" step="2"></div>
+    <div class="filter-group"><label>📊 Min Volume</label><input type="number" id="minVolume" value="100000" step="50000"></div>
+    <div class="filter-group"><label>🎯 Min Breakout Score</label><select id="minBreakoutScore"><option value="0">Any</option><option value="45">> 45 (Coil)</option><option value="60">> 60 (Ready)</option><option value="75">> 75 (Imminent)</option></select></div>
+    <div class="filter-group"><label>🔍 Search</label><input type="text" id="search" placeholder="Ticker"></div>
+    <button id="applyFiltersBtn">🔍 Apply Filters & Refresh</button>
+    <button id="resetBtn">⟳ Reset All</button>
+  </div>
+  
+  <div class="stats">
+    <span id="count">🔍 Scanning market dynamically...</span>
+    <span>🔥🔥🔥 = Explosion Imminent | 🔥🔥 = Ready to Move | 📐 = Coil Forming</span>
+  </div>
+  
+  <div id="grid" class="grid"><div class="loading">🔄 Dynamically scanning for pre-breakout setups...</div></div>
+  <div id="refreshIndicator" class="refresh-indicator">🔄 Refreshing data...</div>
+</div>
+
+<script>
+  let stocksData = [];
+  let charts = [];
+  let isLoading = false;
+
+  function destroyCharts() {
+    charts.forEach(c => { try { c.remove(); } catch(e) {} });
+    charts = [];
+  }
+
+  function showRefreshIndicator() {
+    const indicator = document.getElementById('refreshIndicator');
+    indicator.style.display = 'block';
+    setTimeout(() => { indicator.style.display = 'none'; }, 2000);
+  }
+
+  async function loadStocks() {
+    if (isLoading) return;
+    isLoading = true;
+    showRefreshIndicator();
+    
+    try {
+      document.getElementById('grid').innerHTML = '<div class="loading">🔍 Scanning market for pre-breakout setups...</div>';
+      
+      const minPrice = document.getElementById('minPrice').value;
+      const maxPrice = document.getElementById('maxPrice').value;
+      const minVolume = document.getElementById('minVolume').value;
+      const minBreakoutScore = document.getElementById('minBreakoutScore').value;
+      
+      const response = await fetch(`/api/stocks?minPrice=${minPrice}&maxPrice=${maxPrice}&minVolume=${minVolume}&minBreakoutScore=${minBreakoutScore}`);
+      const data = await response.json();
+      
+      if (!data.length) {
+        document.getElementById('grid').innerHTML = '<div class="loading">⚠️ No stocks found. Try adjusting filters.</div>';
+        document.getElementById('count').innerHTML = '📋 0 stocks found';
+        isLoading = false;
+        return;
+      }
+      
+      stocksData = data;
+      const imminent = stocksData.filter(s => s.breakoutScore >= 75).length;
+      const ready = stocksData.filter(s => s.breakoutScore >= 60 && s.breakoutScore < 75).length;
+      document.getElementById('count').innerHTML = `📋 ${stocksData.length} small-cap stocks • 🔥🔥🔥 ${imminent} imminent • 🔥🔥 ${ready} ready`;
+      
+      applySearchFilter();
+    } catch(e) {
+      document.getElementById('grid').innerHTML = '<div class="loading">❌ Error connecting to server.</div>';
+    }
+    isLoading = false;
+  }
+  
+  function applySearchFilter() {
+    let searchTerm = document.getElementById('search').value.toLowerCase();
+    let filtered = stocksData.filter(s => {
+      if (searchTerm && !s.ticker.toLowerCase().includes(searchTerm)) return false;
+      return true;
+    });
+    renderCards(filtered);
+  }
+  
+  function renderCards(stocks) {
+    const grid = document.getElementById('grid');
+    destroyCharts();
+    
+    if (!stocks.length) {
+      grid.innerHTML = '<div class="loading">📭 No stocks match your search.</div>';
+      return;
+    }
+    
+    grid.innerHTML = '';
+    
+    stocks.forEach((stock, idx) => {
+      const changeClass = stock.change5h >= 0 ? 'positive' : 'negative';
+      const arrow = stock.change5h >= 0 ? '▲' : '▼';
+      let cardClass = '', scoreClass = '';
+      if (stock.breakoutScore >= 75) { cardClass = 'excellent'; scoreClass = 'excellent'; }
+      else if (stock.breakoutScore >= 60) { cardClass = 'ready'; scoreClass = 'ready'; }
+      
+      const chartId = `chart-${stock.ticker}-${idx}`;
+      const card = document.createElement('div');
+      card.className = `card ${cardClass}`;
+      card.innerHTML = `
+        <div class="card-header">
+          <div><span class="ticker">${stock.ticker}</span><br><span style="font-size:0.65rem;">${stock.exchange}</span></div>
+          <div style="text-align:right;"><span class="price">$${stock.price.toFixed(2)}</span><br><span class="${changeClass}">${arrow} ${Math.abs(stock.change5h).toFixed(2)}% (5h)</span></div>
+        </div>
+        <div class="card-details">
+          <span>📈 ${(stock.volume/1e6).toFixed(1)}M vol</span>
+          <span>📐 ${Math.round(stock.compressionScore * 100)}% compression</span>
+          <span class="badge ${stock.lowFloat ? 'badge-lowfloat' : ''}">${stock.lowFloat ? '🚀 LOW FLOAT' : ''}</span>
+        </div>
+        <div style="text-align:center; padding:0.5rem;">
+          <span class="score ${scoreClass}">${stock.statusIcon} ${stock.breakoutScore}</span>
+          <span style="display:block; font-size:0.7rem; color:${stock.breakoutScore >= 75 ? '#ef4444' : (stock.breakoutScore >= 60 ? '#eab308' : '#6c86a3')}">${stock.status}</span>
+        </div>
+        <div id="${chartId}" class="chart-container"></div>
+      `;
+      grid.appendChild(card);
+      
+      if (window.TradingView) {
+        try {
+          const chart = new TradingView.widget({
+            width: '100%', height: 180,
+            symbol: `${stock.exchange === 'NASDAQ' ? 'NASDAQ' : 'NYSE'}:${stock.ticker}`,
+            interval: '60', theme: 'dark', style: '1',
+            container_id: chartId, hide_top_toolbar: true, allow_symbol_change: false
+          });
+          charts.push(chart);
+        } catch(e) {}
+      }
+      
+      card.addEventListener('click', () => {
+        alert(`📌 ${stock.ticker}\n💰 Price: $${stock.price}\n📈 5h Change: ${stock.change5h > 0 ? '+' : ''}${stock.change5h}%\n📐 Compression: ${Math.round(stock.compressionScore * 100)}%\n🎯 Breakout Score: ${stock.breakoutScore}\n📊 Volume: ${(stock.volume/1e6).toFixed(1)}M\n${stock.status}\n${stock.lowFloat ? '🚀 LOW FLOAT - High explosive potential!' : ''}`);
+      });
+    });
+  }
+  
+  document.getElementById('applyFiltersBtn').addEventListener('click', () => loadStocks());
+  document.getElementById('search').addEventListener('input', applySearchFilter);
+  document.getElementById('resetBtn').addEventListener('click', () => {
+    document.getElementById('minPrice').value = '1';
+    document.getElementById('maxPrice').value = '30';
+    document.getElementById('minVolume').value = '100000';
+    document.getElementById('minBreakoutScore').value = '0';
+    document.getElementById('search').value = '';
+    loadStocks();
+  });
+  
+  loadStocks();
+</script>
+</body>
+</html>
